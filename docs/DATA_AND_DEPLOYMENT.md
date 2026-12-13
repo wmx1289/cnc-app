@@ -1,62 +1,26 @@
-# CNC App data and deployment configuration
+# CNC 앱 데이터·배포·복구 안내
 
-## Data directory
+## 저장 경로
 
-Set `CNC_DATA_DIR` to a persistent, writable directory on each installation.
-The app stores its SQLite database, backups, uploads, and local knowledge under
-this directory. Existing installations keep their historical paths when this
-setting is omitted; no automatic relocation or deletion is performed.
+- 기본 실행: 앱 파일이 있는 폴더 아래 `data/`, `backup/`, `inbox/`, `all_data/`를 사용합니다.
+- Streamlit Community Cloud: 기본 경로는 `/tmp/cnc-app`이며 재시작·재배포 시 유지된다고 보장할 수 없습니다.
+- `CNC_DATA_DIR`를 설정하면 데이터 루트 경로를 지정할 수 있습니다.
+- `CNC_BACKUP_DIR`를 설정하면 백업 경로를 별도로 지정할 수 있습니다.
 
-Examples:
+## SQLite 운영 주의
 
-- macOS/Linux local machine: `CNC_DATA_DIR=/Users/Shared/GSE-CNC-Data`
-- Windows: set `CNC_DATA_DIR` to a durable directory such as
-  `D:\\GSE-CNC-Data`
-- Docker: mount a persistent volume at `/var/lib/cnc-app` and set
-  `CNC_DATA_DIR=/var/lib/cnc-app`
+SQLite 파일 하나를 여러 PC가 동시에 쓰도록 네트워크 드라이브나 동기화 폴더에 두지 마세요. 각 설치는 자체 로컬 DB를 사용하고, 여러 PC의 실시간 공동 편집이 필요하면 관리형 PostgreSQL 등 서버 DB로 이전해야 합니다.
 
-## Important: multiple installations
+## 백업
 
-A local SQLite file is not a multi-device database. Do not put the same SQLite
-file on a network share, Dropbox, OneDrive, or Google Drive and open it
-simultaneously from multiple computers.
+앱은 기존 DB가 있을 때 실행 초기 단계에서 SQLite 온라인 백업 API로 일일 스냅샷을 생성합니다. 백업은 `PRAGMA integrity_check`가 `ok`인지 확인한 뒤 최종 파일명으로 이동하며, 자동 백업은 최근 30개만 유지합니다. 수동 백업도 동일한 온라인 백업 API를 사용합니다.
 
-For Streamlit Cloud plus office PCs plus Macs to share live records, deploy one
-central database service (recommended: managed PostgreSQL such as Supabase) and
-connect every app instance to that same service. The current application still
-uses SQLite directly in many UI workflows, so setting Supabase credentials alone
-does not activate shared-database mode. A schema-preserving repository/service
-migration is a separate step and must be tested against a copy of the production
-database before switching writes.
+## 복구 절차
 
-Until that migration is complete:
-- designate one installation as the writer;
-- use automatic and manual snapshots;
-- download backups to a separate, access-controlled storage location;
-- do not merge independently edited SQLite files by copying one over another.
+1. 앱을 종료하고 DB에 쓰는 모든 인스턴스를 중지합니다.
+2. 복구할 백업 파일을 별도 임시 위치에 복사합니다.
+3. `python -c "import sqlite3; c=sqlite3.connect('snapshot.db'); print(c.execute('PRAGMA integrity_check').fetchone())"`로 무결성을 확인합니다.
+4. 현재 DB를 별도 이름으로 보존한 뒤 검증된 스냅샷을 복구합니다.
+5. 주요 화면과 데이터 건수를 확인한 후 서비스를 재개합니다.
 
-## Streamlit Community Cloud limitation
-
-Streamlit Community Cloud does not provide a durable local disk volume for app
-data. Setting `CNC_DATA_DIR` there only changes the temporary container path; it
-does not make that path persistent across rebuilds or restarts. The warning in
-the app is intentional. For production use with Cloud and office computers,
-the central managed PostgreSQL backend must be completed before treating Cloud
-as a writable source of truth. Until then, do not rely on Cloud-local writes for
-records that must survive a restart.
-
-## Backups
-
-The app creates a daily SQLite online-backup snapshot before schema setup and
-legacy JSON migration. Manual snapshots are also available in the backup tab.
-Snapshots are integrity-checked before being made visible. Automatic snapshots
-are retained for 30 days; manual snapshots are not pruned automatically.
-
-Restore procedure:
-1. Stop the app on every machine that can write to the database.
-2. Copy the selected verified snapshot to a safe staging location.
-3. Verify it with `python -c "import sqlite3; c=sqlite3.connect('snapshot.db'); print(c.execute('PRAGMA integrity_check').fetchone())"`.
-4. Preserve the current database under a new filename before replacing it.
-5. Restore the snapshot and verify record counts and key screens before resuming writes.
-
-Never test a restore against the only copy of live data.
+운영 DB의 유일한 사본에 복구 테스트를 수행하지 마세요.

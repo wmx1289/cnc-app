@@ -1,76 +1,24 @@
-# CNC App Engineering Review
+# CNC 앱 엔지니어링 검토 메모
 
-## Scope and safety rules
+## 이번 충돌 해결 범위
 
-This review covers the Streamlit CNC operations app. Changes are made on
-`improve/architecture-and-data-safety`; the default branch is not modified.
-No database, uploaded file, backup, or historical JSON data is migrated or deleted
-by this branch.
+이 브랜치는 최신 `main`을 기준으로 재구성했습니다. 최신 Streamlit 업무 화면과 발주·거래처·작업일지 기능을 보존하고, 기존 안전성 변경 중 현재 구조에 적용 가능한 항목만 반영합니다.
 
-## Findings
+## 반영한 안전성 개선
 
-### High priority
+- `CNC_DATA_DIR` 및 `CNC_BACKUP_DIR`로 설치별 데이터·백업 경로를 설정할 수 있습니다.
+- SQLite 연결 대기 시간을 30초로 지정하고, 초기화 시 WAL 및 FULL 동기화 설정을 적용합니다.
+- 과거 백업 DB는 SQLite URI의 `mode=ro`로 열어 DB 엔진 수준에서 쓰기를 차단합니다.
+- 일일/수동 백업은 단순 파일 복사 대신 SQLite 온라인 백업 API를 사용하고 무결성을 검사합니다.
+- 기존 JSON 마이그레이션은 파일별 트랜잭션, 해시 기반 중복 방지, 실패 시 원본 보존을 사용합니다.
+- `.gitignore`에 환경변수 파일, 로컬 DB, 백업, 업로드 파일 등 운영 데이터를 제외합니다.
 
-1. **Data durability is not guaranteed on Streamlit Community Cloud.**
-   The current cloud path is `/tmp/cnc-app`. Temporary storage can be discarded
-   when the app restarts or is redeployed. The app also stores the SQLite database,
-   inbox, and backups under that directory. Before production use, configure a
-   durable mounted volume or move records and attachments to a managed persistent
-   store. Do not assume the repository filesystem is writable.
+## 운영상 남은 제한
 
-2. **Legacy JSON migration previously hid failures.**
-   The improvement branch now adds a per-file migration ledger, content hashes,
-   transaction/savepoint rollback, row counts, visible errors, and archive-after-commit
-   behavior. A failed source remains in place for retry. A downloadable error report
-   and a review of previously partially imported legacy files remain future work.
+- Streamlit Cloud의 `/tmp`는 영구 저장소가 아닙니다. 재배포 후에도 데이터를 유지해야 한다면 영구 볼륨 또는 관리형 DB가 필요합니다.
+- SQLite는 여러 PC의 동시 쓰기용 공유 DB가 아닙니다. 다중 사용자 동시 기록은 서버 DB로 이전해야 합니다.
+- OCR/자동 추출 값은 검토 후 장부에 확정해야 하며, 자동 인식만으로 회계 데이터를 확정하지 않는 것이 안전합니다.
 
-3. **Receipt extraction is heuristic, not accounting-grade.**
-   Selecting the largest comma-formatted number as the unit price can mistake a
-   subtotal, tax, or total for an item price. Keep extracted values in a review
-   state until a person confirms them; never auto-finalize financial records from
-   OCR alone.
+## 검증
 
-### Medium priority
-
-4. **The application is concentrated in one large `app.py`.**
-   Separate configuration, database access, migrations, receipt parsing, Ollama
-   integration, and Streamlit pages into modules. Do this incrementally, keeping
-   the current page labels and workflows stable.
-
-5. **Runtime settings are hard-coded.**
-   The Ollama URL, model name, context size, and generation limits should be
-   environment-configurable, with safe defaults and a connection/model health check.
-
-6. **Uploads need collision and path-safety protection.**
-   The current branch now generates a UUID filename and validates the extension
-   before writing an upload. A follow-up should enforce file-size limits and
-   clean temporary uploads after processing.
-
-7. **Automated tests are missing for the business-critical logic.**
-   Add tests for amount calculations, date parsing, JSON migrations, read-only
-   backup mode, receipt parsing, and duplicate imports before deeper refactoring.
-
-## Changes made in this branch
-
-- Fixed PDF page text concatenation and secured receipt upload filenames.
-- Added configurable data/backup paths, verified SQLite online backups, daily snapshots,
-  in-memory database export, WAL/FULL durability settings, and read-only backup access.
-- Added transactional, idempotent legacy JSON migrations with a migration ledger.
-- Added Python syntax and data-safety tests in GitHub Actions.
-
-## Recommended implementation sequence
-
-1. Add tests and migration diagnostics without changing the schema.
-2. Make storage location explicit through a configuration setting; document the
-   ephemeral nature of temporary cloud storage.
-3. Extract pure receipt parsing and calculation functions into tested modules.
-4. Split database and migration code from Streamlit presentation.
-5. Add a persistent storage adapter only after the deployment target is confirmed.
-6. Add health checks and configurable Ollama connection/model settings.
-
-## Validation status
-
-The edits above were reviewed against the source, but this GitHub-only workflow
-does not provide the user's deployed database, secrets, OCR binaries, or runtime.
-Run the app and regression tests in a staging environment with a copy of the
-database before merging. Do not test migrations against the only production copy.
+GitHub Actions에서 Python 컴파일 및 백업/마이그레이션 단위 테스트를 실행합니다. 실제 운영 DB나 비밀정보는 이 브랜치에서 읽거나 변경하지 않습니다.
