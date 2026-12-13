@@ -1652,7 +1652,7 @@ elif menu == "📊 2. 통합 장부 센터":
             usb_ready = st.checkbox("🔌 USB 다운로드 파일 준비", key="usb_download_gate")
             if usb_ready:
                 try:
-                    with open(DB_PATH, "rb") as f: db_bytes = f.read()
+                    db_bytes = sqlite_backup_bytes(DB_PATH)
                     st.download_button("💾 외부 저장소 다운로드", db_bytes, f"gse_장부_{datetime.now().strftime('%Y%m%d')}.db", "application/octet-stream", use_container_width=True)
                 except Exception: st.warning("다운로드 할 수 없습니다.")
             else:
