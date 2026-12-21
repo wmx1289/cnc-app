@@ -1,0 +1,22 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Runtime databases, snapshots, uploads, and local working data
+data/*.db
+data/*.db-*
+backup/*.db
+backup/*.db-*
+inbox/*
+all_data/
+machining_db.json
+machining_db.json.backup*
+*_장부.json
+*_장부.json.backup*
