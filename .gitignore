@@ -16,3 +16,7 @@ backup/*.db
 backup/*.db-*
 inbox/*
 all_data/
+machining_db.json
+machining_db.json.backup*
+*_장부.json
+*_장부.json.backup*

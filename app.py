@@ -146,6 +146,13 @@ if is_backup_mode:
 else:
     DB_PATH = DATA_DIR / "gse_precision.db"
 
+def _connect_db():
+    """Open the active database; historical snapshots are enforced read-only by SQLite."""
+    if is_backup_mode:
+        uri = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
+        return sqlite3.connect(uri, uri=True, timeout=30)
+    return sqlite3.connect(str(DB_PATH), timeout=30)
+
 # =====================================================================
 # [SECTION 3] 네트워크 백업 동기화 (거래내역 JSON 변환 추출)
 # =====================================================================
@@ -180,7 +187,7 @@ def _sync_ledger_to_shared_folder(trigger_name="앱 자동 동기화", allow_pas
         
     try:
         if os.path.exists(SHARED_FOLDER_PATH):
-            with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+            with _connect_db() as conn:
                 df_ledger = pd.read_sql_query("SELECT * FROM tool_ledger", conn)
                 
             if df_ledger.empty:
@@ -237,13 +244,6 @@ if st.sidebar.button("🚀 메인 서버로 즉시 전송", use_container_width=
 # =====================================================================
 # [SECTION 4] 데이터베이스(SQLite) 초기화 및 마이그레이션
 # =====================================================================
-def _connect_db():
-    """Open the active database; historical snapshots are enforced read-only by SQLite."""
-    if is_backup_mode:
-        uri = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
-        return sqlite3.connect(uri, uri=True, timeout=30)
-    return sqlite3.connect(str(DB_PATH), timeout=30)
-
 def _safe_int_val(v, default=0):
     try:
         if pd.isna(v) or str(v).strip() == "":
@@ -256,7 +256,7 @@ def _save_df_preserving_schema(df_edited, table, pk="id", text_pk=False):
     if is_backup_mode:
         raise RuntimeError("과거 장부 모드에서는 저장할 수 없습니다.")
     df = df_edited.copy()
-    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+    with _connect_db() as conn:
         cur = conn.cursor()
         cur.execute(f"PRAGMA table_info({table})")
         schema_cols = [r[1] for r in cur.fetchall()]
@@ -306,7 +306,7 @@ def _save_df_preserving_schema(df_edited, table, pk="id", text_pk=False):
 def init_db():
     if is_backup_mode:
         return
-    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+    with _connect_db() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
         conn.execute("PRAGMA busy_timeout=30000")
@@ -367,7 +367,7 @@ def init_db():
 def _ensure_purchase_orders_table():
     if is_backup_mode:
         return
-    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+    with _connect_db() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS purchase_orders (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             company TEXT,
@@ -413,7 +413,7 @@ def register_order_to_status(company, items_text, category="공구", memo="AI �
     comp_clean = str(company).strip() or "미상"
     cat_clean = str(category).strip() or "공구"
     cnt = 0
-    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+    with _connect_db() as conn:
         for it in parsed_items:
             conn.execute("""
                 INSERT INTO purchase_orders 
@@ -427,7 +427,7 @@ def register_order_to_status(company, items_text, category="공구", memo="AI �
 def migrate_old_json_data():
     if is_backup_mode:
         return
-    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+    with _connect_db() as conn:
         migration_errors = migrate_legacy_json(conn, BASE_DIR)
     for migration_error in migration_errors:
         st.error(f"기존 데이터 이전 실패 (원본 파일 보존됨): {migration_error}")
@@ -817,7 +817,7 @@ with st.sidebar:
                 if is_backup_mode:
                     st.error("불가")
                 else:
-                    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                    with _connect_db() as conn:
                         conn.execute("DELETE FROM quick_prompts WHERE id=?", (row['id'],))
                     st.rerun()
 
@@ -850,7 +850,7 @@ with st.sidebar:
                     _final_text = _raw_text
                     
                 try:
-                    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                    with _connect_db() as conn:
                         conn.execute("INSERT INTO quick_prompts (prompt_text, category) VALUES (?,?)", (_final_text, new_q_cat))
                     st.rerun()
                 except sqlite3.IntegrityError: 
@@ -935,7 +935,7 @@ if menu == "💬 1. 스마트 사무장":
                     matched_order_cnt = 0
                     saved_ledger_cnt = 0
 
-                    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                    with _connect_db() as conn:
                         cur = conn.cursor()
                         cur.execute("""
                             SELECT id, part_name, quantity, category 
@@ -1308,7 +1308,7 @@ elif menu == "📊 2. 통합 장부 센터":
                     if not no_company.strip() or not no_part.strip():
                         st.error("⚠️ 발주처와 발주명을 모두 입력해 주세요.")
                     else:
-                        with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                        with _connect_db() as conn:
                             conn.execute("""
                                 INSERT INTO purchase_orders 
                                 (company, category, part_name, quantity, unit_price, order_date, is_received, receive_date, moved_to_ledger, memo)
@@ -1379,7 +1379,7 @@ elif menu == "📊 2. 통합 장부 센터":
             today_str = datetime.now().strftime("%Y-%m-%d")
             moved_count = 0
 
-            with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+            with _connect_db() as conn:
                 cur = conn.cursor()
                 cur.execute("SELECT id, moved_to_ledger, memo FROM purchase_orders")
                 existing_po_map = {int(r[0]): {"moved": int(r[1] or 0), "memo": str(r[2] or "")} for r in cur.fetchall()}
@@ -1591,7 +1591,7 @@ elif menu == "📊 2. 통합 장부 센터":
                 if st.form_submit_button("💾 거래처 등록", disabled=is_backup_mode):
                     if s_company.strip():
                         try:
-                            with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                            with _connect_db() as conn:
                                 conn.execute("""INSERT OR IGNORE INTO suppliers 
                                     (company_name, contact_name, phone, email, fax, memo) VALUES (?,?,?,?,?,?)""",
                                     (s_company.strip(), s_contact.strip(), s_phone.strip(), s_email.strip(), s_fax.strip(), s_memo.strip()))
@@ -1686,7 +1686,7 @@ elif menu == "🏭 3. 셋업 시트 매니저":
                     if part_name.strip():
                         sheet_id = datetime.now().strftime("%Y%m%d%H%M%S%f")
                         imgs_b64 = json.dumps([base64.b64encode(i.read()).decode() for i in images]) if images else "[]"
-                        with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                        with _connect_db() as conn:
                             conn.execute(
                                 "INSERT INTO setup_sheets (id, quote_date, part_name, machine, category, material, g_code_coord, tool_info, knowhow, images_b64) VALUES (?,?,?,?,?,?,?,?,?,?)",
                                 (sheet_id, datetime.now().strftime("%Y-%m-%d"), part_name.strip(), machine, "방산/일반", material.strip(), g_code_coord.strip(), tool_info, knowhow, imgs_b64)
@@ -1740,7 +1740,7 @@ elif menu == "🏭 3. 셋업 시트 매니저":
                         st.rerun()
 
                 if st.button("💾 목록 변경사항 적용", key="btn_list_setup", type="primary", disabled=is_backup_mode):
-                    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                    with _connect_db() as conn:
                         cur = conn.cursor()
                         for _, r in edited_s_list.iterrows():
                             sid = str(r["id"])
@@ -1793,7 +1793,7 @@ elif menu == "🏭 3. 셋업 시트 매니저":
                         final_imgs = [] if clear_imgs else list(curr_imgs)
                         if new_imgs:
                             final_imgs.extend([base64.b64encode(i.read()).decode() for i in new_imgs])
-                        with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                        with _connect_db() as conn:
                             conn.execute(
                                 """UPDATE setup_sheets 
                                    SET machine=?, material=?, g_code_coord=?, tool_info=?, knowhow=?, images_b64=? 
@@ -1827,7 +1827,7 @@ elif menu == "🏭 3. 셋업 시트 매니저":
                 
                 if st.form_submit_button("💾 G코드 로컬 저장", type="primary", disabled=is_backup_mode):
                     if g_title.strip() and g_code.strip():
-                        with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                        with _connect_db() as conn:
                             cur = conn.cursor()
                             cur.execute("INSERT INTO gcodes (title, machine, code, description) VALUES (?,?,?,?)", (g_title.strip(), g_machine, g_code, g_desc))
                             new_gid = cur.lastrowid
@@ -1878,7 +1878,7 @@ elif menu == "🏭 3. 셋업 시트 매니저":
                         st.rerun()
 
                 if st.button("💾 목록 변경사항 적용", key="btn_list_gcode", type="primary", disabled=is_backup_mode):
-                    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                    with _connect_db() as conn:
                         cur = conn.cursor()
                         for _, r in edited_g_list.iterrows():
                             gid = int(r["id"])
@@ -1915,7 +1915,7 @@ elif menu == "🏭 3. 셋업 시트 매니저":
                     )
 
                     if st.button("💾 G코드 내용 덮어쓰기", key="btn_detail_gcode", type="primary", disabled=is_backup_mode):
-                        with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                        with _connect_db() as conn:
                             conn.execute(
                                 "UPDATE gcodes SET code=?, description=? WHERE id=?",
                                 (ed_g_code, ed_g_desc, sel_gid)
@@ -1937,7 +1937,7 @@ elif menu == "🏭 3. 셋업 시트 매니저":
                     if m_title.strip() and m_content.strip():
                         m_id = datetime.now().strftime("%Y%m%d%H%M%S%f")
                         m_date = datetime.now().strftime("%Y-%m-%d %H:%M")
-                        with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                        with _connect_db() as conn:
                             conn.execute("INSERT INTO memos (id, title, content, date) VALUES (?,?,?,?)", (m_id, m_title.strip(), m_content, m_date))
                             conn.commit()
                         st.session_state["selected_memo_id"] = m_id
@@ -1986,7 +1986,7 @@ elif menu == "🏭 3. 셋업 시트 매니저":
                         st.rerun()
 
                 if st.button("💾 목록 변경사항 적용", key="btn_list_memo", type="primary", disabled=is_backup_mode):
-                    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                    with _connect_db() as conn:
                         cur = conn.cursor()
                         for _, r in edited_m_list.iterrows():
                             mid = str(r["id"])
@@ -2019,7 +2019,7 @@ elif menu == "🏭 3. 셋업 시트 매니저":
 
                     if st.button("💾 메모 내용 덮어쓰기", key="btn_detail_memo", type="primary", disabled=is_backup_mode):
                         now_date = datetime.now().strftime("%Y-%m-%d %H:%M")
-                        with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                        with _connect_db() as conn:
                             conn.execute(
                                 "UPDATE memos SET content=?, date=? WHERE id=?",
                                 (ed_m_content, now_date, sel_mid)
@@ -2043,7 +2043,7 @@ elif menu == "🏭 3. 셋업 시트 매니저":
                 if st.form_submit_button("💾 작업일지 로컬 저장", disabled=is_backup_mode):
                     if t_item.strip():
                         t_id = datetime.now().strftime("%Y%m%d%H%M%S")
-                        with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+                        with _connect_db() as conn:
                             conn.execute("INSERT INTO work_logs (id, date, item, note) VALUES (?,?,?,?)",
                                          (t_id, t_date.strftime("%Y-%m-%d"), t_item, t_note))
                             conn.commit()
